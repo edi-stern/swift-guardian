@@ -8,7 +8,8 @@ import Foundation
 func analyzeFile(_ path: String) async -> [Finding] {
     do {
         let source = try String(contentsOfFile: path, encoding: .utf8)
-        return Analyzer.analyze(source: source, fileName: path)
+        let findings = Analyzer.analyze(source: source, fileName: path)
+        return NilCheckDetector.markGuarded(findings, in: source)
     } catch {
         FileHandle.standardError.write(Data("❌ Error reading \(path): \(error.localizedDescription)\n".utf8))
         return []
@@ -39,27 +40,6 @@ func makeCommandCheck(command: String, filePath: String, original: String) -> (S
         process.waitUntilExit()
         return process.terminationStatus == 0
     }
-}
-
-func swiftFiles(at path: String) -> [String] {
-    var isDirectory: ObjCBool = false
-    FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-
-    if !isDirectory.boolValue {
-        return [path]
-    }
-
-    guard let enumerator = FileManager.default.enumerator(atPath: path) else {
-        return []
-    }
-
-    var files: [String] = []
-    while let file = enumerator.nextObject() as? String {
-        if file.hasSuffix(".swift") {
-            files.append(path + "/" + file)
-        }
-    }
-    return files
 }
 
 // MARK: - Machine-readable helpers (JSON output, git diff)
@@ -98,17 +78,13 @@ func reportFindings(forFile path: String, displayPath: String) -> [FindingReport
         FileHandle.standardError.write(Data("❌ Error reading \(path)\n".utf8))
         return []
     }
-    return Analyzer.analyze(source: source, fileName: path).map { finding in
-        let guarded = finding.type == .forceUnwrap && NilCheckDetector.isGuarded(
-            expression: finding.expression, source: source, around: finding.line
-        )
-        return FindingReport(file: displayPath, finding: finding.update(isGuarded: guarded))
-    }
+    let findings = NilCheckDetector.markGuarded(Analyzer.analyze(source: source, fileName: path), in: source)
+    return findings.map { FindingReport(file: displayPath, finding: $0) }
 }
 
 /// Findings in a file or directory (no Claude calls, nothing written).
 func pathReport(_ path: String) -> AnalysisReport {
-    let files = swiftFiles(at: path)
+    let files = SwiftFileFinder.swiftFiles(at: path)
     let findings = files.flatMap { reportFindings(forFile: $0, displayPath: $0) }
     return AnalysisReport(mode: "path", filesScanned: files.count, findings: findings)
 }
@@ -245,8 +221,8 @@ if jsonOutput || diffMode {
     exit(0)
 }
 
-let files = swiftFiles(at: inputPath)
-let isDirectory = files.count > 1
+let isDirectory = SwiftFileFinder.isDirectory(inputPath)
+let files = SwiftFileFinder.swiftFiles(at: inputPath)
 
 // MARK: - Analyse
 
@@ -356,18 +332,10 @@ if isDirectory {
         print("⚠️  Found \(findings.count) unsafe pattern(s) in \(filePath)\n")
 
         var suggestions: [String] = []
-        var updatedFindings: [Finding] = []
 
-        for finding in findings {
-            let context = ContextExtractor.extract(from: source, around: finding.line)
-            let guardedFinding = finding.update(
-                isGuarded: NilCheckDetector.isGuarded(
-                    expression: finding.expression,
-                    source: source,
-                    around: finding.line
-                )
-            )
-            updatedFindings.append(guardedFinding)
+        // isGuarded was already set when the file was analysed.
+        for guardedFinding in findings {
+            let context = ContextExtractor.extract(from: source, around: guardedFinding.line)
 
             print("  Line \(guardedFinding.line), Col \(guardedFinding.column): \(guardedFinding.expression)")
             if guardedFinding.isGuarded {
@@ -388,7 +356,7 @@ if isDirectory {
 
         let annotated = SourceAnnotator.annotate(
             source: source,
-            findings: updatedFindings,
+            findings: findings,
             suggestions: suggestions
         )
         try SourceAnnotator.write(annotatedSource: annotated, originalPath: filePath)
