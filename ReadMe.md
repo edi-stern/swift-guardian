@@ -205,3 +205,10 @@ swift-guardian rules
 means the compiler did not run, so the patch was rule-checked only.
 
 JSON field names are a contract with the MCP server: add fields, never rename or remove them.
+
+## MCP server (for coding agents)
+
+[`mcp-server/`](mcp-server/README.md) exposes Swift Guardian to Claude Code and other MCP clients
+with four tools: `analyze`, `analyze_diff`, `verify_patch` and `list_rules`. An agent can check the
+lines it just changed and verify each fix with the same gates as `--fix` **before** writing it to
+disk. See the [MCP server README](mcp-server/README.md) for setup and the suggested workflow.
