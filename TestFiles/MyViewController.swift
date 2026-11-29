@@ -11,7 +11,6 @@ class MyViewController: UIViewController {
     }
     
     func fetchUser() {
-        let url = URL(string: "https://api.example.com/user")!
         let data = try! URLSession.shared.data(from: url)
         let user = try! JSONDecoder().decode(User.self, from: data)
         DispatchQueue.main.async {

@@ -14,6 +14,16 @@ public struct ClaudeFixProvider: FixProvider {
         range: ClosedRange<Int>,
         feedback: String?
     ) async throws -> String {
+        try await proposeFix(for: finding, excerpt: excerpt, range: range, feedback: feedback, enclosingContext: nil)
+    }
+
+    public func proposeFix(
+        for finding: Finding,
+        excerpt: String,
+        range: ClosedRange<Int>,
+        feedback: String?,
+        enclosingContext: String?
+    ) async throws -> String {
         guard let apiKey = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] else {
             throw ClaudeService.ClaudeError.missingAPIKey
         }
@@ -24,7 +34,9 @@ public struct ClaudeFixProvider: FixProvider {
         as Swift code in a single ```swift block, without line numbers and without explanation. \
         Keep the original indentation and behaviour, change only what is needed to remove the \
         unsafe pattern, and never introduce force unwraps (!), try! or as!. Lines outside the \
-        excerpt cannot be changed, so the replacement must compile in place.
+        excerpt cannot be changed, so the replacement must compile in place. When the enclosing \
+        declaration is shown, use it to respect the function's signature: only use `await` in an \
+        `async` function, only `throw` from a throwing one, and return a value of the right type.
         """
 
         var prompt = """
@@ -33,6 +45,15 @@ public struct ClaudeFixProvider: FixProvider {
 
         \(excerpt)
         """
+        if let enclosingContext {
+            prompt += """
+
+
+            Enclosing declaration, for reference only (do not rewrite these lines):
+
+            \(enclosingContext)
+            """
+        }
         if let feedback {
             prompt += "\n\n\(feedback)"
         }

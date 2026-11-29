@@ -8,6 +8,8 @@ public enum RejectionReason: Equatable, CustomStringConvertible {
     case findingNotResolved
     case introducedFindings([FindingType])
     case verificationCommandFailed
+    case removedCode([String])
+    case newCompilerErrors([String])
 
     public var description: String {
         switch self {
@@ -21,6 +23,10 @@ public enum RejectionReason: Equatable, CustomStringConvertible {
             let names = types.map(\.displayName).joined(separator: ", ")
             return "the fix introduced new unsafe patterns: \(names)"
         case .verificationCommandFailed: return "the verification command (build or tests) failed"
+        case .removedCode(let references):
+            return "the fix deleted code instead of making it safe (no longer used: \(references.joined(separator: ", ")))"
+        case .newCompilerErrors(let errors):
+            return "the patched file has new compiler errors: \(errors.prefix(3).joined(separator: "; "))"
         }
     }
 }
@@ -31,7 +37,8 @@ public enum VerificationResult: Equatable {
 }
 
 /// Checks a patched source against the original with the same rules that found the issue:
-/// the file must still parse, the target finding must be gone, and nothing new may appear.
+/// the file must still parse, the target finding must be gone, nothing new may appear, and
+/// the code the finding was part of must still be there.
 public enum FixVerifier {
     public static func verify(original: String, patched: String, target: Finding) -> VerificationResult {
         guard patched != original else { return .rejected(.unchanged) }
@@ -49,6 +56,9 @@ public enum FixVerifier {
         guard (after[target.type] ?? 0) < (before[target.type] ?? 0) else {
             return .rejected(.findingNotResolved)
         }
+
+        let removed = PreservationCheck.removedReferences(original: original, patched: patched, target: target)
+        if !removed.isEmpty { return .rejected(.removedCode(removed)) }
         return .verified
     }
 

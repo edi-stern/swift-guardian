@@ -53,7 +53,11 @@ For each finding:
    - it still parses as valid Swift (SwiftParser reports no errors)
    - the original finding is gone, re-checked with the same visitors that found it
    - no new unsafe pattern appears anywhere in the file
+   - the code is kept, not deleted: every call and name in the flagged expression is still used at least as often (deleting the line would otherwise pass every check above)
+   - no new compiler errors: the file is type-checked on its own with `xcrun swiftc -typecheck` before and after the patch, and only errors the patch adds count, so files that use types defined elsewhere still work (skip with `--no-typecheck`)
    - optionally, a command such as `swift build` or `swift test` succeeds (`--verify-command`)
+
+   Claude also sees the enclosing function (read-only), so it knows whether it can use `await`, `throw` or `return`. Each fix is reported with the gates it passed; a fix that was not compiled is marked "rules checked only".
 4. **Retry** — a rejected fix is sent back to Claude with the reason (for example "the fix introduced new unsafe patterns: force try (try!)"), up to `--attempts` times
 5. **Keep or skip** — verified fixes become the new baseline for the next finding, so fixes never conflict; findings that never pass verification are left untouched and reported
 
@@ -176,3 +180,28 @@ To add a new visitor:
 2. In `Remediation/Analyzer.swift`, instantiate it, call `.walk(tree)`, and merge its `findings` with the existing array. Detection and fix verification both use `Analyzer`, so the new rule is enforced on generated fixes too
 
 The `SourceAnnotator` and `ClaudeService` work with any `[Finding]` — they don't know which visitor produced them.
+
+## Machine-readable output (for agents, MCP and CI)
+
+Report modes never call Claude and never write files.
+
+```bash
+# All findings in a file or directory, as JSON
+swift-guardian Sources/ --format json
+
+# Only findings on lines changed since HEAD (plus untracked Swift files) — ideal for reviewing an agent's diff
+swift-guardian --diff --format json
+swift-guardian --diff --base origin/main --format json
+
+# Verify a patch written by someone else (e.g. a coding agent). Exit code 0 = verified, 1 = rejected
+swift-guardian verify Original.swift Patched.swift
+
+# The rules, with explanation and safe alternative
+swift-guardian rules
+```
+
+`verify` runs the same gates as `--fix` on a whole-file patch — `changed`, `parses`, `no_new_findings`,
+`code_preserved`, `type_checks` — and reports each as `passed`, `failed` or `skipped`. `compiled: false`
+means the compiler did not run, so the patch was rule-checked only.
+
+JSON field names are a contract with the MCP server: add fields, never rename or remove them.

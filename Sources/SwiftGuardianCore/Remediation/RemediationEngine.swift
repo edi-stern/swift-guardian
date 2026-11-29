@@ -10,6 +10,38 @@ public protocol FixProvider {
         range: ClosedRange<Int>,
         feedback: String?
     ) async throws -> String
+
+    /// Same, with the enclosing function for reference (read-only). Providers that cannot
+    /// use it get the call above.
+    func proposeFix(
+        for finding: Finding,
+        excerpt: String,
+        range: ClosedRange<Int>,
+        feedback: String?,
+        enclosingContext: String?
+    ) async throws -> String
+}
+
+extension FixProvider {
+    public func proposeFix(
+        for finding: Finding,
+        excerpt: String,
+        range: ClosedRange<Int>,
+        feedback: String?,
+        enclosingContext: String?
+    ) async throws -> String {
+        try await proposeFix(for: finding, excerpt: excerpt, range: range, feedback: feedback)
+    }
+}
+
+/// Which checks an accepted fix passed.
+public enum VerificationGate: Equatable {
+    /// Parses, finding gone, nothing new, surrounding code kept.
+    case rules
+    /// No new compiler errors (single-file type check).
+    case typeCheck
+    /// The user's command (build or tests) succeeded.
+    case command
 }
 
 public struct RemediationOutcome {
@@ -20,6 +52,10 @@ public struct RemediationOutcome {
     public let patch: LinePatch?
     /// Other findings the accepted fix removed as a side effect.
     public var alsoResolved: [Finding] = []
+    /// Checks the accepted fix passed; empty when rejected.
+    public var gates: [VerificationGate] = []
+    /// True when a compile check was configured but could not run for this fix.
+    public var compileCheckSkipped = false
 }
 
 public struct RemediationReport {
@@ -38,6 +74,8 @@ public struct RemediationEngine {
     public let provider: any FixProvider
     public let maxAttempts: Int
     public let contextRadius: Int
+    /// Optional compiler gate, e.g. `SwiftTypeChecker`. Runs after the rule checks pass.
+    public let compileCheck: (any CompileCheck)?
     /// Optional extra gate, e.g. writing the file and running `swift build`.
     public let externalCheck: ((String) async -> Bool)?
 
@@ -45,9 +83,11 @@ public struct RemediationEngine {
         provider: any FixProvider,
         maxAttempts: Int = 2,
         contextRadius: Int = 3,
+        compileCheck: (any CompileCheck)? = nil,
         externalCheck: ((String) async -> Bool)? = nil
     ) {
         self.provider = provider
+        self.compileCheck = compileCheck
         self.maxAttempts = max(1, maxAttempts)
         self.contextRadius = max(0, contextRadius)
         self.externalCheck = externalCheck
@@ -87,8 +127,17 @@ public struct RemediationEngine {
         let lineCount = source.components(separatedBy: "\n").count
         let range = max(1, target.line - contextRadius)...min(lineCount, target.line + contextRadius)
         let excerpt = Self.numberedExcerpt(of: source, range: range)
+        let enclosingContext = EnclosingDeclaration.lineRange(in: source, around: target.line)
+            .flatMap { declaration in
+                // Only worth sending when it shows more than the excerpt already does.
+                declaration.lowerBound < range.lowerBound || declaration.upperBound > range.upperBound
+                    ? Self.numberedExcerpt(of: source, range: declaration)
+                    : nil
+            }
 
         var feedback: String?
+        var gates: [VerificationGate] = []
+        var compileCheckSkipped = false
         var lastResult = VerificationResult.rejected(.unparseableResponse)
         var lastPatch: LinePatch?
 
@@ -96,7 +145,8 @@ public struct RemediationEngine {
             let response: String
             do {
                 response = try await provider.proposeFix(
-                    for: target, excerpt: excerpt, range: range, feedback: feedback
+                    for: target, excerpt: excerpt, range: range, feedback: feedback,
+                    enclosingContext: enclosingContext
                 )
             } catch {
                 return RemediationOutcome(
@@ -111,8 +161,24 @@ public struct RemediationEngine {
                 lastPatch = patch
                 if let patched = patch.apply(to: source) {
                     lastResult = FixVerifier.verify(original: source, patched: patched, target: target)
-                    if lastResult == .verified, let check = externalCheck, !(await check(patched)) {
-                        lastResult = .rejected(.verificationCommandFailed)
+                    gates = lastResult == .verified ? [.rules] : []
+                    compileCheckSkipped = false
+                    if lastResult == .verified, let compileCheck {
+                        switch await compileCheck.newErrors(original: source, patched: patched) {
+                        case .none:
+                            compileCheckSkipped = true
+                        case .some(let errors) where !errors.isEmpty:
+                            lastResult = .rejected(.newCompilerErrors(errors))
+                        case .some:
+                            gates.append(.typeCheck)
+                        }
+                    }
+                    if lastResult == .verified, let check = externalCheck {
+                        if await check(patched) {
+                            gates.append(.command)
+                        } else {
+                            lastResult = .rejected(.verificationCommandFailed)
+                        }
                     }
                 } else {
                     lastResult = .rejected(.patchOutOfRange)
@@ -123,7 +189,10 @@ public struct RemediationEngine {
             }
 
             if lastResult == .verified {
-                return RemediationOutcome(finding: target, result: .verified, attempts: attempt, patch: lastPatch)
+                var outcome = RemediationOutcome(finding: target, result: .verified, attempts: attempt, patch: lastPatch)
+                outcome.gates = gates
+                outcome.compileCheckSkipped = compileCheckSkipped
+                return outcome
             }
             if case .rejected(let reason) = lastResult {
                 feedback = "Your previous fix was rejected because \(reason). Propose a different fix."
