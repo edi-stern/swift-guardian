@@ -7,3 +7,12 @@ DerivedData/
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
 coverage.txt
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Personal / local files (public repo)
+Claude outputs/
+*.pdf

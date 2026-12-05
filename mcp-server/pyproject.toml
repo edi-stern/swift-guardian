@@ -1,7 +1,7 @@
 [project]
 name = "mcp-server"
 version = "0.1.0"
-description = "Add your description here"
+description = "MCP server exposing Swift Guardian analysis and patch verification to coding agents"
 readme = "README.md"
 authors = [
     { name = "edi-stern", email = "sternvlad@gmail.com" }
