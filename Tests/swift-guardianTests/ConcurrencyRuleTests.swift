@@ -20,7 +20,7 @@ final class RecordingFixProvider: FixProvider {
         self.response = response
     }
 
-    func proposeFix(for finding: Finding, excerpt: String, range: ClosedRange<Int>, feedback: String?) async throws -> String {
+    func proposeFix(for finding: Finding, excerpt _: String, range _: ClosedRange<Int>, feedback _: String?) async throws -> String {
         askedAbout.append(finding.type)
         return response
     }

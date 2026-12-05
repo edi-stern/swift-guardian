@@ -193,7 +193,8 @@ def test_list_rules_includes_concurrency_rules_with_category_and_remediation():
     for rule in rules:
         # Existing fields stay; category, why and remediation were added in 0.2.0.
         for key in ["id", "name", "explanation", "safeAlternative", "category", "why", "remediation"]:
-            assert isinstance(rule[key], str) and rule[key], f"{rule['id']} is missing {key}"
+            assert isinstance(rule[key], str), f"{rule['id']}: {key} is not a string"
+            assert rule[key], f"{rule['id']}: {key} is empty"
     by_id = {rule["id"]: rule for rule in rules}
     for rule_id in CRASH_SAFETY_RULES:
         assert by_id[rule_id]["category"] == "crash-safety"
