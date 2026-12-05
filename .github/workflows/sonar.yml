@@ -6,13 +6,14 @@ on:
   pull_request:
     branches: [ main ]
 
-permissions:
-  contents: read
-  pull-requests: read
+permissions: {}
 
 jobs:
   sonarcloud:
     runs-on: macos-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -35,17 +36,26 @@ jobs:
 
   mcp-server:
     runs-on: macos-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       # The end-to-end tests call the real binary at .build/release/swift-guardian
       # and are skipped when it is missing, so build it first.
+      # --force-resolved-versions: use Package.resolved exactly, never re-resolve.
       - name: Build release CLI
-        run: swift build -c release
+        run: swift build -c release --force-resolved-versions
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
+      # Install from uv.lock only, wheels only (no setup scripts run); the tests
+      # import server.py directly, so the project itself is not installed.
+      - name: Install MCP server dependencies
+        working-directory: mcp-server
+        run: uv sync --locked --no-build --no-install-project
+
       - name: MCP server tests
         working-directory: mcp-server
-        run: uv run --locked pytest -v
+        run: uv run --no-sync --no-build pytest -v
