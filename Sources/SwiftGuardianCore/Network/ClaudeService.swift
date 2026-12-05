@@ -52,7 +52,10 @@ public enum ClaudeService {
         
         let body: [String: Any] = [
             "model": "claude-haiku-5-5",
-            "max_tokens": 256,
+            "max_tokens": 1024,
+            // Haiku 5.5 thinks by default; a one- or two-line suggestion does not need it, and
+            // thinking would spend the token budget before any text is written.
+            "thinking": ["type": "disabled"],
             "system": [
                 [
                     "type": "text",
@@ -69,8 +72,9 @@ public enum ClaudeService {
         ]
         
         let json = try await APIClient.post(url: url, headers: headers, body: body)
-        let content = (json["content"] as? [[String: Any]])?.first
-        guard let text = content?["text"] as? String else {
+        // Reads every text block, so a thinking block first in the response is not mistaken
+        // for the answer.
+        guard let text = try? ClaudeFixProvider.text(from: json) else {
             throw ClaudeError.noSuggestionReturned
         }
         return text

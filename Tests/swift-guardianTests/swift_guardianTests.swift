@@ -256,3 +256,76 @@ fileprivate extension NilCheckDetector {
         return visitor.isGuarded
     }
 }
+
+// MARK: - SwiftFileFinder
+
+@Suite("SwiftFileFinder")
+struct SwiftFileFinderTests {
+
+    private func makeTree(_ relativePaths: [String]) throws -> String {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("swift-guardian-\(UUID().uuidString)")
+        for relative in relativePaths {
+            let url = root.appendingPathComponent(relative)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "let x = 1\n".write(to: url, atomically: true, encoding: .utf8)
+        }
+        return root.path
+    }
+
+    @Test func skipsGeneratedOutputAndHiddenDirectories() throws {
+        let root = try makeTree([
+            "A.swift",
+            "A.suggested.swift",
+            "A.fixed.swift",
+            "Sub/B.swift",
+            "notes.txt",
+            ".build/checkouts/Dep.swift",
+            ".git/Hook.swift",
+        ])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        let files = SwiftFileFinder.swiftFiles(at: root)
+        #expect(files == [root + "/A.swift", root + "/Sub/B.swift"])
+    }
+
+    @Test func directoryWithOneFileIsStillADirectory() throws {
+        let root = try makeTree(["Only.swift"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        #expect(SwiftFileFinder.isDirectory(root))
+        #expect(SwiftFileFinder.swiftFiles(at: root) == [root + "/Only.swift"])
+    }
+
+    @Test func singleFileIsReturnedAsIs() throws {
+        let root = try makeTree(["A.swift"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        let file = root + "/A.swift"
+        #expect(!SwiftFileFinder.isDirectory(file))
+        #expect(SwiftFileFinder.swiftFiles(at: file) == [file])
+    }
+}
+
+// MARK: - NilCheckDetector.markGuarded
+
+@Suite("NilCheckDetector.markGuarded")
+struct MarkGuardedTests {
+
+    @Test func marksOnlyForceUnwrapsWithANearbyNilCheck() {
+        let source = """
+        func f(name: String?, other: String?) {
+            if name != nil {
+                print(name!)
+            }
+            print(other!)
+            let d = try! load()
+        }
+        """
+        let marked = NilCheckDetector.markGuarded(Analyzer.analyze(source: source), in: source)
+
+        let guarded = marked.filter(\.isGuarded).map(\.expression)
+        #expect(guarded == ["name!"])
+        #expect(marked.count == 3)
+    }
+}

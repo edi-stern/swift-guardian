@@ -24,6 +24,15 @@ public enum NilCheckDetector {
         return visitor.isGuarded
     }
     
+    /// Sets `isGuarded` on every force unwrap that has a nil check nearby. Other finding
+    /// types are returned unchanged, since a nil check does not apply to them.
+    public static func markGuarded(_ findings: [Finding], in source: String) -> [Finding] {
+        findings.map { finding in
+            guard finding.type == .forceUnwrap else { return finding }
+            return finding.update(isGuarded: isGuarded(expression: finding.expression, source: source, around: finding.line))
+        }
+    }
+
     public static func extractVariableName(from expression: String) -> String{
         expression
             .replacingOccurrences(of: "!", with: "")
