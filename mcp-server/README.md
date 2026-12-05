@@ -10,10 +10,10 @@ The server is a thin Python layer over the `swift-guardian` CLI (`--format json`
 
 | Tool | Input | Use it to |
 |---|---|---|
-| `analyze` | `path` (absolute file or directory) | Find force unwraps, `try!` and `as!` before editing, or report on a project |
+| `analyze` | `path` (absolute file or directory) | Find force unwraps, `try!`, `as!` and concurrency escape hatches before editing, or report on a project |
 | `analyze_diff` | `repo_path` (absolute), `base` (git ref, default `HEAD`) | Check only the lines your change touched, plus new untracked files |
 | `verify_patch` | `original_path` (absolute), `patched_content` (full new file) | Check a fix **before** writing it: still parses, no new unsafe patterns, code not deleted, type-checks when possible |
-| `list_rules` | — | Each rule with an explanation and a safe alternative |
+| `list_rules` | — | Each rule with an explanation, a safe alternative, its category (`crash-safety` / `concurrency`), a one-line `why` and `remediation` (`supported` / `unsupported`) |
 
 `verify_patch` takes the new content, not a path, so a bad patch never touches the real file.
 

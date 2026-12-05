@@ -179,3 +179,56 @@ def test_verify_patch_rejects_deleting_the_code(tmp_path):
     assert result["verified"] is False
     gates = {gate["name"]: gate["status"] for gate in result["gates"]}
     assert gates["code_preserved"] == "failed"
+
+
+CRASH_SAFETY_RULES = ["force_unwrap", "force_try", "force_cast"]
+CONCURRENCY_RULES = ["unchecked_sendable", "nonisolated_unsafe", "assume_isolated", "main_sync"]
+
+
+@needs_binary
+def test_list_rules_includes_concurrency_rules_with_category_and_remediation():
+    rules = server.list_rules()
+
+    assert [rule["id"] for rule in rules] == CRASH_SAFETY_RULES + CONCURRENCY_RULES
+    for rule in rules:
+        # Existing fields stay; category, why and remediation were added in 0.2.0.
+        for key in ["id", "name", "explanation", "safeAlternative", "category", "why", "remediation"]:
+            assert isinstance(rule[key], str) and rule[key], f"{rule['id']} is missing {key}"
+    by_id = {rule["id"]: rule for rule in rules}
+    for rule_id in CRASH_SAFETY_RULES:
+        assert by_id[rule_id]["category"] == "crash-safety"
+        assert by_id[rule_id]["remediation"] == "supported"
+    for rule_id in CONCURRENCY_RULES:
+        assert by_id[rule_id]["category"] == "concurrency"
+        assert by_id[rule_id]["remediation"] == "unsupported"
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@needs_binary
+def test_analyze_diff_reports_concurrency_rules_on_changed_lines_only(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "config", "user.name", "Test")
+    source = repo / "Cache.swift"
+    source.write_text("final class Cache: @unchecked Sendable {}\n\nfunc refresh() {\n}\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "initial")
+
+    # Change only refresh(): the existing @unchecked Sendable on line 1 must not be reported.
+    source.write_text(
+        "final class Cache: @unchecked Sendable {}\n\nfunc refresh() {\n"
+        "    DispatchQueue.main.sync {}\n}\n"
+    )
+    report = server.analyze_diff(str(repo))
+
+    assert report["mode"] == "diff"
+    assert report["summary"] == {"main_sync": 1}
+    finding = report["findings"][0]
+    assert finding["line"] == 4
+    assert finding["category"] == "concurrency"
+    assert finding["remediation"] == "unsupported"

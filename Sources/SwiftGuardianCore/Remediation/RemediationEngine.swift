@@ -66,10 +66,14 @@ public struct RemediationReport {
     public var verifiedCount: Int { outcomes.filter { $0.result == .verified }.count }
     public var rejectedCount: Int { outcomes.count - verifiedCount }
     public var remainingFindings: [Finding] { Analyzer.analyze(source: fixedSource) }
+    /// Remaining findings that `--fix` works on (concurrency findings are detection-only).
+    public var remainingRemediableFindings: [Finding] { remainingFindings.remediable }
 }
 
 /// Find, fix, verify, retry. Only fixes that pass verification are kept; each accepted fix
 /// becomes the baseline for the next finding, so fixes never conflict with each other.
+/// Only remediable (crash-safety) findings are targeted; concurrency findings are never sent
+/// to the provider.
 public struct RemediationEngine {
     public let provider: any FixProvider
     public let maxAttempts: Int
@@ -100,7 +104,7 @@ public struct RemediationEngine {
         var applied: [LinePatch] = []
         // Rejected findings stay in the file; skip that many occurrences of each signature.
         var skipped: [String: Int] = [:]
-        let iterationLimit = Analyzer.analyze(source: source, fileName: fileName).count * 2 + 10
+        let iterationLimit = Analyzer.analyze(source: source, fileName: fileName).remediable.count * 2 + 10
 
         for _ in 0..<iterationLimit {
             guard let target = nextTarget(in: current, fileName: fileName, skipping: skipped) else { break }
@@ -203,7 +207,7 @@ public struct RemediationEngine {
 
     func nextTarget(in source: String, fileName: String, skipping skipped: [String: Int]) -> Finding? {
         var seen: [String: Int] = [:]
-        for finding in Analyzer.analyze(source: source, fileName: fileName) {
+        for finding in Analyzer.analyze(source: source, fileName: fileName).remediable {
             let key = Self.signature(of: finding)
             let index = seen[key, default: 0]
             seen[key] = index + 1
