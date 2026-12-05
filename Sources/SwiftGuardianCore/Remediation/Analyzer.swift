@@ -17,8 +17,22 @@ public enum Analyzer {
         let castVisitor = ForceCastVisitor(locationConverter: converter)
         castVisitor.walk(tree)
 
-        return (unwrapVisitor.findings + tryVisitor.findings + castVisitor.findings)
-            .sorted { ($0.line, $0.column) < ($1.line, $1.column) }
+        let uncheckedSendableVisitor = UncheckedSendableVisitor(locationConverter: converter)
+        uncheckedSendableVisitor.walk(tree)
+
+        let nonisolatedUnsafeVisitor = NonisolatedUnsafeVisitor(locationConverter: converter)
+        nonisolatedUnsafeVisitor.walk(tree)
+
+        let assumeIsolatedVisitor = AssumeIsolatedVisitor(locationConverter: converter)
+        assumeIsolatedVisitor.walk(tree)
+
+        let mainSyncVisitor = MainSyncVisitor(locationConverter: converter)
+        mainSyncVisitor.walk(tree)
+
+        let findings = unwrapVisitor.findings + tryVisitor.findings + castVisitor.findings
+            + uncheckedSendableVisitor.findings + nonisolatedUnsafeVisitor.findings
+            + assumeIsolatedVisitor.findings + mainSyncVisitor.findings
+        return findings.sorted { ($0.line, $0.column) < ($1.line, $1.column) }
     }
 
     /// True when SwiftParser had to recover from invalid syntax.

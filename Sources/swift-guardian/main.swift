@@ -255,7 +255,8 @@ if isDirectory {
         }
         let f = item.finding
         let guardedNote = f.isGuarded ? " [guarded]" : ""
-        print("   Line \(f.line), Col \(f.column): \(f.expression)\(guardedNote)")
+        let categoryNote = f.type.isRemediable ? "" : " [\(f.type.category.rawValue), detection only]"
+        print("   Line \(f.line), Col \(f.column): \(f.expression)\(guardedNote)\(categoryNote)")
     }
 } else {
     // MARK: - Single file mode
@@ -282,6 +283,11 @@ if isDirectory {
             }
         } else if typeCheckEnabled {
             print("ℹ️  xcrun not found; fixes will not be type-checked.")
+        }
+        let detectionOnly = findings.filter { !$0.type.isRemediable }
+        if !detectionOnly.isEmpty {
+            print("ℹ️  \(detectionOnly.count) concurrency finding(s) are reported only, never auto-fixed:")
+            for f in detectionOnly { print("     • Line \(f.line): \(f.expression) (\(f.type.ruleID))") }
         }
         print("🔧 Generating fixes and verifying each one\(gateNote)...\n")
 
@@ -324,9 +330,10 @@ if isDirectory {
         } else {
             print("\nNo fix passed verification; the file was left unchanged.")
         }
-        let resolvedCount = findings.count - report.remainingFindings.count
+        let remediableCount = findings.remediable.count
+        let resolvedCount = remediableCount - report.remainingRemediableFindings.count
         print("   Verified fixes: \(report.verifiedCount)  Rejected: \(report.rejectedCount)")
-        print("   Unsafe patterns resolved: \(resolvedCount) of \(findings.count)\n")
+        print("   Unsafe patterns resolved: \(resolvedCount) of \(remediableCount) fixable\n")
     } else {
 
         print("⚠️  Found \(findings.count) unsafe pattern(s) in \(filePath)\n")
@@ -342,6 +349,14 @@ if isDirectory {
                 print("  ⚠️  Note: a nil check was detected nearby")
             }
             print(context)
+
+            guard guardedFinding.type.isRemediable else {
+                // Concurrency rules are detection-only: no Claude call, a static note instead.
+                let note = guardedFinding.type.detectionOnlyNote
+                suggestions.append(note)
+                print("\n  ℹ️  \(note.replacingOccurrences(of: "\n", with: "\n     "))\n")
+                continue
+            }
             print("\n  💡 Asking Claude for a fix...")
 
             do {
@@ -370,12 +385,20 @@ let totalUnwraps = updatedForSummary.filter { $0.type == .forceUnwrap }.count
 let guardedUnwraps = updatedForSummary.filter { $0.type == .forceUnwrap && $0.isGuarded }.count
 let totalTries = updatedForSummary.filter { $0.type == .forceTry }.count
 let totalCasts = updatedForSummary.filter { $0.type == .forceCast }.count
+let concurrencyCounts = FindingType.allCases
+    .filter { $0.category == .concurrency }
+    .map { type in (type, updatedForSummary.filter { $0.type == type }.count) }
+    .filter { $0.1 > 0 }
+let concurrencyLines = concurrencyCounts.isEmpty
+    ? ""
+    : "\n   Concurrency (detection only):\n" + concurrencyCounts
+        .map { "     \($0.0.ruleID): \($0.1)" }.joined(separator: "\n")
 
 let summaryTitle = (fixMode && !isDirectory) ? "📊 Found (before fixes)" : "📊 Summary"
 print("""
 \(summaryTitle)
    Force unwraps : \(totalUnwraps) (\(guardedUnwraps) guarded)
    Force try     : \(totalTries)
-   Force casts   : \(totalCasts)
+   Force casts   : \(totalCasts)\(concurrencyLines)
    Total         : \(allFindings.count)
 """)
