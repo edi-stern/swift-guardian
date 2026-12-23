@@ -10,6 +10,7 @@ public enum RejectionReason: Equatable, CustomStringConvertible {
     case verificationCommandFailed
     case removedCode([String])
     case newCompilerErrors([String])
+    case changedDetectionOnlyCode([FindingType])
 
     public var description: String {
         switch self {
@@ -27,6 +28,9 @@ public enum RejectionReason: Equatable, CustomStringConvertible {
             return "the fix deleted code instead of making it safe (no longer used: \(references.joined(separator: ", ")))"
         case .newCompilerErrors(let errors):
             return "the patched file has new compiler errors: \(errors.prefix(3).joined(separator: "; "))"
+        case .changedDetectionOnlyCode(let types):
+            let names = types.map(\.displayName).joined(separator: ", ")
+            return "the fix removed code that is reported but not auto-fixed (\(names)); leave it unchanged"
         }
     }
 }
@@ -52,6 +56,11 @@ public enum FixVerifier {
 
         let introduced = FindingType.allCases.filter { (after[$0] ?? 0) > (before[$0] ?? 0) }
         if !introduced.isEmpty { return .rejected(.introducedFindings(introduced)) }
+
+        // Concurrency findings are detection-only: a fix for another finding must not touch them.
+        let removedDetectionOnly = FindingType.allCases
+            .filter { !$0.isRemediable && (after[$0] ?? 0) < (before[$0] ?? 0) }
+        if !removedDetectionOnly.isEmpty { return .rejected(.changedDetectionOnlyCode(removedDetectionOnly)) }
 
         guard (after[target.type] ?? 0) < (before[target.type] ?? 0) else {
             return .rejected(.findingNotResolved)

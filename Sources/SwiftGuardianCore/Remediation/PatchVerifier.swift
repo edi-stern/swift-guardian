@@ -22,7 +22,7 @@ public struct PatchVerification: Encodable {
 }
 
 /// Verifies a whole-file patch written by someone else (typically a coding agent), with the
-/// same gates as `--fix`: still parses, no new unsafe patterns, flagged code preserved rather
+/// same gates as `--fix`: still parses, no unsafe pattern that the original did not have, flagged code preserved rather
 /// than deleted, and (when available) no new compiler errors. Unlike `FixVerifier` it does not
 /// need to know which finding the patch targeted.
 public enum PatchVerifier {
@@ -50,15 +50,16 @@ public enum PatchVerifier {
 
         let beforeFindings = Analyzer.analyze(source: original, fileName: fileName)
         let afterFindings = Analyzer.analyze(source: patched, fileName: fileName)
-        let before = FixVerifier.countsByType(beforeFindings)
-        let after = FixVerifier.countsByType(afterFindings)
-
-        let introduced = FindingType.allCases.filter { (after[$0] ?? 0) > (before[$0] ?? 0) }
+        // Only findings that are new compared with the original fail, so files that already
+        // contain escape hatches (e.g. an existing `@unchecked Sendable`) stay patchable.
+        let introduced = NewFindings.introduced(before: beforeFindings, after: afterFindings)
         gates.append(GateResult(
             name: "no_new_findings",
             status: introduced.isEmpty ? .passed : .failed,
             detail: introduced.isEmpty ? nil
-                : "new unsafe patterns: " + introduced.map(\.displayName).joined(separator: ", ")
+                : "new unsafe patterns: " + introduced
+                    .map { "\($0.type.displayName) `\($0.expression)` (line \($0.line))" }
+                    .joined(separator: ", ")
         ))
 
         // Every finding that was rewritten away must keep the calls and names it used,

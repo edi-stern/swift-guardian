@@ -33,7 +33,9 @@ def run_cli(args: list[str]) -> dict | list:
 
 @mcp.tool()
 def list_rules() -> list[dict]:
-    """List the unsafe Swift patterns Swift Guardian detects, with a safe alternative for each."""
+    """List the unsafe Swift patterns Swift Guardian detects, with a safe alternative for each.
+    Each rule has a category (crash-safety or concurrency), a one-line why, and remediation:
+    "unsupported" rules (concurrency) are reported only; fix them by changing the design, not by deleting the annotation."""
     return run_cli(["rules"])
 
 def require_absolute_path(path: str) -> str:
@@ -51,8 +53,9 @@ def require_absolute_path(path: str) -> str:
 
 @mcp.tool()
 def analyze(path: str) -> dict:
-    """Scan a Swift file or directory (absolute path) for unsafe patterns: force unwrap, force try, force cast.
-    Returns each finding with file, line, rule and expression. Use before editing, or on a whole project for a report."""
+    """Scan a Swift file or directory (absolute path) for unsafe patterns: force unwrap, force try, force cast,
+    and concurrency escape hatches (@unchecked Sendable, nonisolated(unsafe), assumeIsolated, DispatchQueue.main.sync).
+    Returns each finding with file, line, rule, expression, category and remediation. Use before editing, or on a whole project for a report."""
     path = require_absolute_path(path)
     return run_cli([path, "--format", "json"])
 

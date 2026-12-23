@@ -130,9 +130,16 @@ import Foundation
         #expect(first["rule"] as? String == "force_unwrap")
         #expect(first["line"] as? Int == 3)
         #expect(first["guarded"] as? Bool == false)
+        // Added in 0.2.0 (additive only).
+        #expect(first["category"] as? String == "crash-safety")
+        #expect(first["remediation"] as? String == "supported")
+        #expect((first["why"] as? String)?.isEmpty == false)
     }
 
     @Test func everyRuleIsListed() {
-        #expect(FindingType.allCases.map(RuleInfo.init).map(\.id) == ["force_unwrap", "force_try", "force_cast"])
+        #expect(FindingType.allCases.map(RuleInfo.init).map(\.id) == [
+            "force_unwrap", "force_try", "force_cast",
+            "unchecked_sendable", "nonisolated_unsafe", "assume_isolated", "main_sync",
+        ])
     }
 }

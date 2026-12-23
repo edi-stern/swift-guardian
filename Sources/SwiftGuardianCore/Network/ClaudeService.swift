@@ -4,6 +4,8 @@ public enum ClaudeService {
     public enum ClaudeError: Error {
         case missingAPIKey
         case noSuggestionReturned
+        /// Detection-only rules (concurrency) are never sent to Claude.
+        case remediationUnsupported(FindingType)
     }
     
     private enum Constants {
@@ -11,6 +13,7 @@ public enum ClaudeService {
     }
 
     public static func suggest(for finding: Finding, context: String) async throws -> String {
+        guard finding.type.isRemediable else { throw ClaudeError.remediationUnsupported(finding.type) }
         guard let apiKey = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] else {
             throw ClaudeError.missingAPIKey
         }
@@ -34,6 +37,8 @@ public enum ClaudeService {
         case .forceCast:
             typeDescription = "force cast (as!)"
             suggestion = "Use conditional cast (as?) with a fallback, or guard against the wrong type before casting."
+        case .uncheckedSendable, .nonisolatedUnsafe, .assumeIsolated, .mainSync:
+            throw ClaudeError.remediationUnsupported(finding.type)   // unreachable: guarded above
         }
 
         let guardedNote = finding.isGuarded ?

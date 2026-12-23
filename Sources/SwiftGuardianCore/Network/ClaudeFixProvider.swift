@@ -24,6 +24,9 @@ public struct ClaudeFixProvider: FixProvider {
         feedback: String?,
         enclosingContext: String?
     ) async throws -> String {
+        guard finding.type.isRemediable else {
+            throw ClaudeService.ClaudeError.remediationUnsupported(finding.type)
+        }
         guard let apiKey = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] else {
             throw ClaudeService.ClaudeError.missingAPIKey
         }

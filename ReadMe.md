@@ -8,6 +8,10 @@ pattern, keep the original code (not delete it), and add no new compiler errors.
 are available to coding agents through an MCP server, so an agent can verify its own fix before
 writing it to disk.
 
+It also reports concurrency escape hatches (`@unchecked Sendable`, `nonisolated(unsafe)`,
+`assumeIsolated`, `DispatchQueue.main.sync`). These are detection only: they are never sent to
+Claude, because the right fix depends on the design.
+
 ## Requirements
 
 - macOS 13+, Swift 5.9+ (Xcode command-line tools for the type-check gate)
@@ -46,7 +50,7 @@ swift-guardian --diff --base origin/main
 swift-guardian verify Original.swift Patched.swift
 swift-guardian verify Original.swift Patched.swift --no-typecheck
 
-# The rules as JSON: id, name, explanation, safe alternative
+# The rules as JSON: id, name, explanation, safe alternative, category, why, remediation
 swift-guardian rules
 ```
 
@@ -57,13 +61,16 @@ swift-guardian rules
   "filesScanned" : 1,
   "findings" : [
     {
+      "category" : "crash-safety",
       "column" : 12,
       "expression" : "URL(string: urlString)!",
       "file" : "Endpoint.swift",
       "guarded" : false,
       "line" : 4,
       "message" : "`value!` crashes the app at runtime if the optional is nil.",
-      "rule" : "force_unwrap"
+      "remediation" : "supported",
+      "rule" : "force_unwrap",
+      "why" : "Turns a missing value into a crash instead of a handled case."
     }
   ],
   "mode" : "path",
@@ -74,7 +81,8 @@ swift-guardian rules
 }
 ```
 
-`guarded: true` means a nil check was found near a force unwrap. Directory scans are recursive
+`guarded: true` means a nil check was found near a force unwrap. `category` is `crash-safety` or
+`concurrency`; `remediation: "unsupported"` means the finding is reported but never auto-fixed. Directory scans are recursive
 and skip hidden directories (`.build`, `.git`) and the tool's own output (`*.suggested.swift`,
 `*.fixed.swift`).
 
@@ -84,7 +92,7 @@ and skip hidden directories (`.build`, `.git`) and the tool's own output (`*.sug
 |---|---|
 | `changed` | the patched file is identical to the original |
 | `parses` | the patched file has syntax errors |
-| `no_new_findings` | the patch adds a force unwrap, `try!` or `as!` anywhere in the file |
+| `no_new_findings` | the patch contains a finding the original didn't have, matched on rule + expression (not line number). Findings already in the file, such as an existing `@unchecked Sendable`, don't count; adding one, or swapping one force unwrap for another, does |
 | `code_preserved` | calls or names from the flagged code disappear (a "fix" that deletes the line) |
 | `type_checks` | `xcrun swiftc -typecheck` reports errors the original didn't have |
 
@@ -123,7 +131,8 @@ swift-guardian path/to/YourFile.swift --fix --in-place
 These modes send code excerpts around each finding to the Anthropic API. `--fix` works on one
 file at a time; on a directory it prints a report. A rejected fix is sent back to Claude with the
 reason and retried (`--attempts`, default 2). Fixes that never pass are left out and listed as
-rejected. Each kept fix says which gates it passed; one that was not compiled is marked
+rejected. Concurrency findings are never sent to Claude: the suggestion mode prints a static note,
+`--fix` skips them, and a fix for another finding is rejected if it removes one. Each kept fix says which gates it passed; one that was not compiled is marked
 "rules checked only". The `--fix` model defaults to `claude-haiku-5-5` and can be changed with
 `SWIFT_GUARDIAN_MODEL`.
 
@@ -157,7 +166,7 @@ Set `SWIFT_GUARDIAN_BIN` in the server's environment to use a binary other than
 | `analyze` | `path`: absolute file or directory | findings, as `--format json` |
 | `analyze_diff` | `repo_path`: absolute; `base`: git ref, default `HEAD` | findings on changed lines and untracked files |
 | `verify_patch` | `original_path`: absolute; `patched_content`: the full new file | the `verify` result; the real file is not touched |
-| `list_rules` | — | each rule with explanation and safe alternative |
+| `list_rules` | — | each rule with explanation, safe alternative, category, why and remediation |
 
 Suggested agent workflow: after editing Swift, call `analyze_diff`; for each finding write a fix
 and call `verify_patch`, and write it to disk only if `verified` is `true`. See the
@@ -165,18 +174,28 @@ and call `verify_patch`, and write it to disk only if `verified` is `true`. See 
 
 ## Rules
 
-| ID | Detects | Safe alternative |
-|---|---|---|
-| `force_unwrap` | `value!` | `guard let` / `if let`, optional chaining, or `??` with a sensible default |
-| `force_try` | `try!` | `do { try … } catch { … }`, or `try?` when failure can be ignored safely |
-| `force_cast` | `as!` | `as?` with `guard let` / `if let`, handling the failure case |
+| ID | Category | Detects | Safe alternative | Fixed by `--fix` |
+|---|---|---|---|---|
+| `force_unwrap` | crash-safety | `value!` | `guard let` / `if let`, optional chaining, or `??` with a sensible default | yes |
+| `force_try` | crash-safety | `try!` | `do { try … } catch { … }`, or `try?` when failure can be ignored safely | yes |
+| `force_cast` | crash-safety | `as!` | `as?` with `guard let` / `if let`, handling the failure case | yes |
+| `unchecked_sendable` | concurrency | `@unchecked Sendable` in a type or extension conformance list | make the type checkably Sendable (immutable state, a value type, an `actor`) or protect state with `Mutex` | no, detection only |
+| `nonisolated_unsafe` | concurrency | the `nonisolated(unsafe)` modifier | a `let` of a Sendable type, actor isolation (`@MainActor`), or `Mutex` | no, detection only |
+| `assume_isolated` | concurrency | `MainActor.assumeIsolated { … }` / `actor.assumeIsolated { … }` calls | mark the caller with the actor, or hop with `await` | no, detection only |
+| `main_sync` | concurrency | `DispatchQueue.main.sync` calls | `DispatchQueue.main.async`, or `await MainActor.run { … }` | no, detection only |
+
+Concurrency rules are detection only: the right fix depends on the design, and the easy "fix"
+(deleting the annotation) hides the problem instead of solving it. JSON marks them
+`"remediation": "unsupported"`. Patterns in comments and string literals are never reported.
 
 ## Known limitations
 
-- Only the three rules above. Implicitly unwrapped optional declarations (`var label: UILabel!`)
+- Only the seven rules above. Implicitly unwrapped optional declarations (`var label: UILabel!`)
   are not reported. There is no way to suppress a finding inline or through a config file.
 - Detection is syntax-only: there is no type information, so it can't tell a safe `!` from an
-  unsafe one (a nil check nearby is reported as `guarded`, not skipped).
+  unsafe one (a nil check nearby is reported as `guarded`, not skipped). Aliases are not followed:
+  `let q = DispatchQueue.main; q.sync {}` is not caught, and `assume_isolated` flags any
+  `x.assumeIsolated(…)` call whatever the type of `x`.
 - The type-check gate checks one file at a time with `xcrun swiftc -typecheck`, so code that uses
   types from other files or modules produces errors. Only errors a patch *adds* count, but such
   errors can hide new ones. Without `xcrun` (for example on Linux) the gate is `skipped`. Linux
